@@ -1,6 +1,7 @@
 // hearmeout.social edge Worker. Static files are served by the assets binding
 // without it; the Worker runs for /i/* and /.well-known/* (wrangler.jsonc,
-// run_worker_first) and for every path with no file behind it.
+// run_worker_first) and for every path with no file behind it, except the
+// `!` paths in run_worker_first.
 //
 //   /i/<CODE>  The invite page is 404.html, which unknown paths get with
 //              status 404. Messenger crawlers don't build a link preview from

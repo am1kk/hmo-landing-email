@@ -10,12 +10,12 @@ The website for Hear Me Out, `hearmeout.social`: the landing page, the invite pa
 | `og-preview.jpg` | The link-preview image (1200x630) used by every page. |
 | `.well-known/apple-app-site-association` | Universal links for the iOS app (`/i/*`). |
 | `_headers` | Response headers Cloudflare adds to static files; today only the admin page's (see [Admin page](#admin-page)). |
-| `worker/index.js` | Cloudflare Worker, runs for `/i/*`, `/.well-known/*` and paths with no file (campus short links, the not-found page). |
+| `worker/index.js` | Cloudflare Worker, runs for `/i/*`, `/.well-known/*` and paths with no file (campus short links, the not-found page), except the `!` paths in `run_worker_first`. |
 | `wrangler.jsonc`, `package.json` | Cloudflare config, build and deploy scripts. |
 
 ## Hosting
 
-The site runs on Cloudflare: static files are served by the Workers assets binding without waking the Worker. The Worker runs for `/i/*`, `/.well-known/*` and every path with no file behind it.
+The site runs on Cloudflare: static files are served by the Workers assets binding without waking the Worker. The Worker runs for `/i/*`, `/.well-known/*` and every path with no file behind it, except the `!` paths in `run_worker_first`.
 
 - `/i/<CODE>` answers **200** with the invite page and writes that invite's title and description into the link-preview tags (from the Supabase RPC `get_invite_preview`, cached 5 min), in the request's language (see [Languages](#languages)). Without the Worker the page would be served with status 404, and Telegram builds no preview from a 404. The preview image is the same static `og-preview.jpg` for every invite.
 - `/.well-known/apple-app-site-association` is re-served as `application/json` (the file has no extension).

@@ -17,7 +17,8 @@
     // status 404, same as GitHub Pages did.
     // These paths always wake the Worker; existing files elsewhere are served
     // straight from the edge without it.
-    "run_worker_first": ["/i/*", "/.well-known/*"]
+    // "!" paths are browser/crawler noise: an empty 404 that never wakes (or bills) the Worker.
+    "run_worker_first": ["/i/*", "/.well-known/*", "!/favicon.ico", "!/robots.txt", "!/apple-touch-icon*"]
   },
   "observability": { "enabled": true },
   "routes": [

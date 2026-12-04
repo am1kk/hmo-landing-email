@@ -21,13 +21,13 @@ The site runs on Cloudflare: static files are served by the Workers assets bindi
 - `/.well-known/apple-app-site-association` is re-served as `application/json` (the file has no extension).
 - `/<slug>`, one path segment of letters, digits and `-` (any case, optional trailing slash), is a campus short link: see below.
 
-Every other unknown path (`/favicon.ico`, `/foo/bar`, `/i/abc`) gets `404.html` with status 404, from the Worker (there is no `not_found_handling` in `wrangler.jsonc`, so misses reach it).
+Every other unknown path (`/foo/bar`, `/i/abc`) gets `404.html` with status 404, from the Worker (there is no `not_found_handling` in `wrangler.jsonc`, so misses reach it). The exceptions are `/favicon.ico`, `/robots.txt` and `/apple-touch-icon*`: `run_worker_first` excludes them, so they get an empty 404 without waking the Worker.
 
 ### Campus short links
 
 `hearmeout.social/<slug>` (`/trinity`, `/ucd`, …) redirects to that campus's App Store custom product page (CPP), so campaigns, QR codes and bios never show a raw App Store URL. The Worker lower-cases the slug and looks it up in `CAMPUS_PPIDS` in `worker/index.js`: a known slug goes to `https://apps.apple.com/us/app/hear-me-out-friends-hot-takes/id6769892992?ppid=<ppid>`, an unknown one to the same URL without `ppid` (the default page). The visitor's query string is dropped. Files win: `/privacy` or `/terms` never reach the Worker, so a slug can't be a file's name. File paths are case-sensitive, so `/Privacy` is a slug and goes to the App Store.
 
-- **Adding a campus:** one line in `CAMPUS_PPIDS`, `'<slug>': '<ppid>',`. The ppid comes from App Store Connect → the app → Custom Product Pages → the campus's "(deep link)" page → its URL (`…?ppid=<ppid>`).
+- **Adding a campus:** one line in `CAMPUS_PPIDS`, `'<slug>': '<ppid>',` with a lower-case `<slug>`. The ppid comes from App Store Connect → the app → Custom Product Pages → the campus's "(deep link)" page → its URL (`…?ppid=<ppid>`).
 - **302 with `Cache-Control: no-store`**, never 301: browsers keep a 301 for good, and a campus's page must stay changeable.
 - Each click is logged to Mixpanel (see [Analytics](#analytics)).
 

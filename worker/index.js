@@ -30,7 +30,7 @@ const UNKNOWN_CODE_TTL_S = 60;
 const INVITE_PATH = /^\/i\/([A-Za-z2-9]{6})\/?$/;
 const AASA_PATH = '/.well-known/apple-app-site-association';
 
-// Campus short links: slug → ppid. Adding a campus is one line here.
+// Campus short links: lower-case slug → ppid. Adding a campus is one line here.
 // The ppids are the "(deep link)" CPPs from App Store Connect.
 const CAMPUS_PPIDS = {
   'penn-state': '09c8eb41-f43f-4b7e-a8f0-f85169dfda72',

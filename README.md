@@ -10,17 +10,26 @@ The website for Hear Me Out, `hearmeout.social`: the landing page, the invite pa
 | `og-preview.jpg` | The link-preview image (1200x630) used by every page. |
 | `.well-known/apple-app-site-association` | Universal links for the iOS app (`/i/*`). |
 | `_headers` | Response headers Cloudflare adds to static files; today only the admin page's (see [Admin page](#admin-page)). |
-| `worker/index.js` | Cloudflare Worker, runs only for `/i/*` and `/.well-known/*`. |
+| `worker/index.js` | Cloudflare Worker, runs for `/i/*`, `/.well-known/*` and paths with no file (campus short links, the not-found page). |
 | `wrangler.jsonc`, `package.json` | Cloudflare config, build and deploy scripts. |
 
 ## Hosting
 
-The site runs on Cloudflare: static files are served by the Workers assets binding, and the Worker handles two path families.
+The site runs on Cloudflare: static files are served by the Workers assets binding without waking the Worker. The Worker runs for `/i/*`, `/.well-known/*` and every path with no file behind it.
 
 - `/i/<CODE>` answers **200** with the invite page and writes that invite's title and description into the link-preview tags (from the Supabase RPC `get_invite_preview`, cached 5 min), in the request's language (see [Languages](#languages)). Without the Worker the page would be served with status 404, and Telegram builds no preview from a 404. The preview image is the same static `og-preview.jpg` for every invite.
 - `/.well-known/apple-app-site-association` is re-served as `application/json` (the file has no extension).
+- `/<slug>`, one path segment of letters, digits and `-` (any case, optional trailing slash), is a campus short link: see below.
 
-Every other unknown path gets `404.html` with status 404.
+Every other unknown path (`/favicon.ico`, `/foo/bar`, `/i/abc`) gets `404.html` with status 404, from the Worker (there is no `not_found_handling` in `wrangler.jsonc`, so misses reach it).
+
+### Campus short links
+
+`hearmeout.social/<slug>` (`/trinity`, `/ucd`, …) redirects to that campus's App Store custom product page (CPP), so campaigns, QR codes and bios never show a raw App Store URL. The Worker lower-cases the slug and looks it up in `CAMPUS_PPIDS` in `worker/index.js`: a known slug goes to `https://apps.apple.com/us/app/hear-me-out-friends-hot-takes/id6769892992?ppid=<ppid>`, an unknown one to the same URL without `ppid` (the default page). The visitor's query string is dropped. Files win: `/privacy` or `/terms` never reach the Worker, so a slug can't be a file's name. File paths are case-sensitive, so `/Privacy` is a slug and goes to the App Store.
+
+- **Adding a campus:** one line in `CAMPUS_PPIDS`, `'<slug>': '<ppid>',`. The ppid comes from App Store Connect → the app → Custom Product Pages → the campus's "(deep link)" page → its URL (`…?ppid=<ppid>`).
+- **302 with `Cache-Control: no-store`**, never 301: browsers keep a 301 for good, and a campus's page must stay changeable.
+- Each click is logged to Mixpanel (see [Analytics](#analytics)).
 
 ## Deploying
 
@@ -78,6 +87,20 @@ The invite page (`/i/<CODE>` in `404.html`) sends named events to Mixpanel, the 
 | `invite_code_copied` | "Copy code" succeeded. |
 
 If an ad blocker stops the Mixpanel script, the page works as before and no events are sent.
+
+The Worker sends one more event itself, not the page: `campus_link_opened`, once per campus short-link click (GET only, so `curl -I` checks don't count). It goes to Mixpanel's `/track` API in `ctx.waitUntil` after the 302 is built, so it never delays or breaks the redirect, and ad blockers don't see it.
+
+| Property | Value |
+|---|---|
+| `slug` | The slug, lower-cased. |
+| `known` | Whether the slug is in `CAMPUS_PPIDS`. |
+| `time`, `$insert_id` | Click time; a random id per event. |
+| `distinct_id`, `$device_id` | A fresh random id per click (`$device:<uuid>`), so unique users equal clicks and nothing ties two clicks to one visitor. |
+| `$mp_raw_user_agent` | The visitor's `User-Agent`. |
+| `$referrer`, `$referring_domain` | From `Referer`, only when the request has one (QR scans and typed links usually don't). |
+| `platform`, `build_environment` | As the invite page's super properties above. |
+
+The visitor's IP is not sent and the request carries `ip=0`, so these events have no geolocation. Under `npm run dev` the request host reads as `hearmeout.social`, so a local click goes to the real project tagged `release`: test with a fake `MIXPANEL_TOKEN` and don't commit it.
 
 These are web-only events. Accepting an invite happens in the app (`onboarding_invite_code_accepted`, `onboarding_invite_join_tapped`), and those events carry no `invite_code` and a different `distinct_id`, so Mixpanel shows a web funnel (viewed → preview `valid` → open/get-app tapped, per `invite_code`) and a separate app funnel that can't be joined. And since `/i/*` is a universal link, people who already have the app usually skip this page: web counts mostly cover visitors without the app.
 

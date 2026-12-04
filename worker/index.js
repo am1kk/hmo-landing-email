@@ -1,16 +1,22 @@
-// hearmeout.social edge Worker. Static files are served by the assets binding;
-// the Worker only runs for /i/* and /.well-known/* (wrangler.jsonc,
-// run_worker_first).
+// hearmeout.social edge Worker. Static files are served by the assets binding
+// without it; the Worker runs for /i/* and /.well-known/* (wrangler.jsonc,
+// run_worker_first) and for every path with no file behind it.
 //
-//   /i/<CODE>  The invite page is 404.html, which the asset server returns
-//              with status 404 for unknown paths. Messenger crawlers don't
-//              build a link preview from a 404 and don't run the page's JS, so
-//              answer 200 and write the per-invite title/description into the
-//              head, in the language picked from Accept-Language (also written
-//              into <html lang>, which the page's JS translates the invite
-//              into). The preview image stays the static og-preview.jpg.
+//   /i/<CODE>  The invite page is 404.html, which unknown paths get with
+//              status 404. Messenger crawlers don't build a link preview from
+//              a 404 and don't run the page's JS, so answer 200 and write the
+//              per-invite title/description into the head, in the language
+//              picked from Accept-Language (also written into <html lang>,
+//              which the page's JS translates the invite into). The preview
+//              image stays the static og-preview.jpg.
 //   /.well-known/apple-app-site-association
 //              Has no file extension, so the asset server can't infer JSON.
+//   /<slug>    Campus short link (one segment of letters, digits and -, any
+//              case): 302 to the campus's App Store custom product page, or to
+//              the default App Store page for an unknown slug. A file with the
+//              same name wins, since files never reach the Worker.
+//   anything else
+//              404.html with status 404.
 
 // Same Supabase project + publishable (anon) key that 404.html ships with.
 const SUPABASE_URL = 'https://oxownhqtqwqdjvhqecoz.supabase.co';
@@ -23,6 +29,22 @@ const UNKNOWN_CODE_TTL_S = 60;
 // Keep in sync with the matcher in 404.html.
 const INVITE_PATH = /^\/i\/([A-Za-z2-9]{6})\/?$/;
 const AASA_PATH = '/.well-known/apple-app-site-association';
+
+// Campus short links: slug → ppid. Adding a campus is one line here.
+// The ppids are the "(deep link)" CPPs from App Store Connect.
+const CAMPUS_PPIDS = {
+  'penn-state': '09c8eb41-f43f-4b7e-a8f0-f85169dfda72',
+  trinity: '0e18b2fc-2c8f-4639-9cef-39e6d7b6d9ab',
+  ucd: '4eba4282-a2c6-4367-abed-e1aa9f26d0d6',
+  'uw-madison': '1b5b3b42-c421-4f53-9607-9543aee7b25b',
+};
+const APP_STORE_URL = 'https://apps.apple.com/us/app/hear-me-out-friends-hot-takes/id6769892992';
+const SLUG_PATH = /^\/([a-z0-9-]+)\/?$/i;
+
+// Same Mixpanel project token as 404.html (public, can only write events).
+// ip=0 and no ip property: no geolocation, and the visitor's IP isn't sent.
+const MIXPANEL_TOKEN = 'd210c9972ca45a12b80cf624b92f57cc';
+const MIXPANEL_TRACK_URL = 'https://api.mixpanel.com/track?verbose=1&ip=0';
 
 // The app's four languages, by primary subtag (hmo-ios AppLanguage.swift):
 // pt-PT reads pt-BR, every Spanish es-419, every French fr.
@@ -91,9 +113,69 @@ export default {
     const match = INVITE_PATH.exec(url.pathname);
     if (match) return serveInvite(request, env, ctx, url, match[1].toUpperCase());
 
-    return env.ASSETS.fetch(request);
+    const slug = SLUG_PATH.exec(url.pathname);
+    if (slug) return redirectCampus(request, ctx, url, slug[1].toLowerCase());
+
+    // A real file under /i/ or /.well-known/ (run_worker_first) is served as is.
+    const asset = await env.ASSETS.fetch(request);
+    if (asset.status !== 404) return asset;
+    const page = await env.ASSETS.fetch(new URL('/404', url));
+    return new Response(page.body, { status: 404, headers: page.headers });
   },
 };
+
+// Built by hand: Response.redirect's headers are immutable. 302 + no-store, not
+// 301, so a campus's page can change later. The incoming query is dropped.
+function redirectCampus(request, ctx, url, slug) {
+  const known = Object.hasOwn(CAMPUS_PPIDS, slug);
+  const response = new Response(null, {
+    status: 302,
+    headers: {
+      'Location': known ? APP_STORE_URL + '?ppid=' + CAMPUS_PPIDS[slug] : APP_STORE_URL,
+      'Cache-Control': 'no-store',
+    },
+  });
+  // GET only, so `curl -I` checks don't count as clicks.
+  if (request.method === 'GET') ctx.waitUntil(trackCampusLink(request, url, slug, known));
+  return response;
+}
+
+// Runs in ctx.waitUntil and never throws: a lost event must not
+// cost the visitor anything. Each click gets a fresh anonymous id (mixpanel-js's
+// shape), so nothing identifies the visitor across clicks.
+async function trackCampusLink(request, url, slug, known) {
+  try {
+    const id = crypto.randomUUID();
+    const referrer = request.headers.get('Referer');
+    const properties = {
+      token: MIXPANEL_TOKEN,
+      time: Date.now(),
+      $insert_id: crypto.randomUUID(),
+      distinct_id: '$device:' + id,
+      $device_id: id,
+      $mp_raw_user_agent: request.headers.get('User-Agent') || '',
+      slug,
+      known,
+      platform: 'web',
+      build_environment: /^(www\.)?hearmeout\.social$/.test(url.hostname) ? 'release' : 'debug',
+    };
+    if (referrer) {
+      properties.$referrer = referrer;
+      // Same rule as mixpanel-js: the third '/'-separated part.
+      properties.$referring_domain = referrer.split('/')[2] || '';
+    }
+    const response = await fetch(MIXPANEL_TRACK_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify([{ event: 'campus_link_opened', properties }]),
+    });
+    // Mixpanel answers HTTP 200 even when it rejects the event.
+    const result = await response.json();
+    if (result.status !== 1) throw new Error(result.error);
+  } catch (err) {
+    console.log('campus_link_opened not sent: ' + err);
+  }
+}
 
 async function serveAASA(request, env) {
   const asset = await env.ASSETS.fetch(request);
@@ -107,9 +189,9 @@ async function serveInvite(request, env, ctx, url, code) {
   const lang = pickLanguage(request.headers.get('Accept-Language'));
   const copy = COPY[lang];
 
-  // No asset lives at /i/<CODE>, so this is 404.html (status 404).
+  // 404.html, which the assets binding serves at /404.
   const [page, preview] = await Promise.all([
-    env.ASSETS.fetch(new Request(url, { method: 'GET' })),
+    env.ASSETS.fetch(new URL('/404', url)),
     loadPreview(url, code, ctx).catch(() => null),
   ]);
 

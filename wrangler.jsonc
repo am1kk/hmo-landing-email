@@ -12,10 +12,13 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    // Unknown paths get /404.html with status 404, same as GitHub Pages did.
-    "not_found_handling": "404-page",
-    // Everything else is served straight from the edge without waking the Worker.
-    "run_worker_first": ["/i/*", "/.well-known/*"]
+    // No not_found_handling: a path with no file goes to the Worker, which
+    // redirects campus short links and answers the rest with /404.html and
+    // status 404, same as GitHub Pages did.
+    // These paths always wake the Worker; existing files elsewhere are served
+    // straight from the edge without it.
+    // "!" paths are browser/crawler noise: an empty 404 that never wakes (or bills) the Worker.
+    "run_worker_first": ["/i/*", "/.well-known/*", "!/favicon.ico", "!/robots.txt", "!/apple-touch-icon*"]
   },
   "observability": { "enabled": true },
   "routes": [
